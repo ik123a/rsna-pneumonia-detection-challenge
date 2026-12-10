@@ -192,8 +192,9 @@ async function uploadXrayFile(file) {
         });
         const data = await response.json();
         
-        if (!data.success) {
-            alert("Model prediction error: " + data.error);
+        if (!response.ok || !data.success) {
+            loader.style.display = 'none';
+            alert("Model prediction error: " + (data.error || "Inference unavailable."));
             return;
         }
         
@@ -362,7 +363,7 @@ function initBrowser() {
 
 async function loadBrowserSamples() {
     const container = document.getElementById('sample-list-container');
-    setHTML(container, '<p style="color:var(--text-muted)); font-size:0.85rem; padding:10px;">Loading list...</p>';
+    setHTML(container, '<p style="color:var(--text-muted); font-size:0.85rem; padding:10px;">Loading list...</p>');
     
     const filterVal = document.getElementById('browser-filter').value;
     let url = '/api/samples?limit=100';
@@ -375,7 +376,7 @@ async function loadBrowserSamples() {
         
         setHTML(container, '');
         if (data.length === 0) {
-            setHTML(container, '<p style="color:var(--text-muted)); font-size:0.85rem; padding:10px;">No cases found.</p>';
+            setHTML(container, '<p style="color:var(--text-muted); font-size:0.85rem; padding:10px;">No cases found.</p>');
             return;
         }
         
@@ -396,7 +397,7 @@ async function loadBrowserSamples() {
         
     } catch (e) {
         console.error("List load error:", e);
-        setHTML(container, '<p style="color:var(--accent-red)); font-size:0.85rem; padding:10px;">Load error.</p>';
+        setHTML(container, '<p style="color:var(--accent-red); font-size:0.85rem; padding:10px;">Load error.</p>');
     }
 }
 
@@ -411,8 +412,8 @@ async function selectBrowserSample(patientId, listItem) {
     
     try {
         const response = await fetch(`/api/sample/${patientId}`);
-        if (!response.ok) throw new Error("Load failed");
         const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Load failed.");
         
         browserCachedData = data;
         
@@ -427,7 +428,7 @@ async function selectBrowserSample(patientId, listItem) {
         
     } catch (e) {
         console.error("Error loading sample data:", e);
-        alert("Error loading patient sample.");
+        alert("Error loading patient sample: " + e.message);
         loader.style.display = 'none';
     }
 }
