@@ -220,3 +220,23 @@ Input (Chest X-Ray DICOM)
 ## License
 
 This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+
+
+### Inference readiness and local checks
+
+This is an educational research dashboard, not a clinical or diagnostic tool. Use synthetic or properly authorized data only. The upload and sample prediction routes require a trained RSNA checkpoint at `output/best_model.pth`. Without it, the UI and health endpoint still load, but prediction reports that it is unavailable; evaluation must not use a generic detector or a randomly initialized prediction head as a substitute.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
+
+The API tests use only a generated PNG, a temporary missing checkpoint path, and a model stub. They do not download weights, use patient data, train a model, or measure diagnostic accuracy.
+
+For the browser smoke check, start a dataset-free local copy with `python -m uvicorn app:app --host 127.0.0.1 --port 8000`. In a separate terminal, install `npm install --no-save --no-package-lock playwright-core@1.65.2` and run:
+
+```sh
+CHROMIUM_EXECUTABLE=/path/to/chromium node scripts/smoke_dashboard.cjs
+```
+
+The check navigates the existing panels in Chromium, confirms the upload feedback and spinner clear without a checkpoint, and verifies the empty sample list. It stubs the Chart.js CDN and blocks external HTTP requests. Set `DASHBOARD_ORIGIN` if using another local port.

@@ -73,24 +73,22 @@ def get_inference_model():
             return _loaded_model, device
             
         checkpoint_path = config.MODEL_SAVE_PATH
-        if not os.path.exists(checkpoint_path):
-            print(f"Checkpoint not found at {checkpoint_path}. Creating model with default weights.")
-            model = detection_model.get_model(num_classes=2, pretrained=True, model_type='fasterrcnn')
-        else:
-            print(f"Loading model from checkpoint: {checkpoint_path}")
-            model = detection_model.get_model(num_classes=2, pretrained=False, model_type='fasterrcnn')
-            checkpoint = torch.load(checkpoint_path, map_location=device)
-            
-            # Clean module prefix from data parallel wrapping
-            state_dict = checkpoint['model_state_dict']
-            clean_state_dict = {}
-            for k, v in state_dict.items():
-                if k.startswith('module.'):
-                    clean_state_dict[k[7:]] = v
-                else:
-                    clean_state_dict[k] = v
-            model.load_state_dict(clean_state_dict)
-            
+        if not os.path.isfile(checkpoint_path):
+            raise HTTPException(
+                status_code=503,
+                detail="Inference unavailable: add a trained RSNA checkpoint or use the training console.",
+            )
+        print(f"Loading model from checkpoint: {checkpoint_path}")
+        model = detection_model.get_model(num_classes=2, pretrained=False, model_type='fasterrcnn')
+        checkpoint = torch.load(checkpoint_path, map_location=device)
+
+        # Clean module prefix from data parallel wrapping.
+        state_dict = checkpoint['model_state_dict']
+        clean_state_dict = {
+            key.removeprefix("module."): value for key, value in state_dict.items()
+        }
+        model.load_state_dict(clean_state_dict)
+
         model.to(device)
         model.eval()
         _loaded_model = model
@@ -484,16 +482,24 @@ def diagnostics():
 @app.post("/api/predict")
 async def predict(file: UploadFile = File(...)):
     """Runs inference on uploaded chest X-ray file (DICOM or standard image)."""
+    file_bytes = await file.read()
+    filename = file.filename or ""
+    if not file_bytes:
+        return JSONResponse(status_code=400, content={"success": False, "error": "The upload is empty."})
     try:
-        file_bytes = await file.read()
-        filename = file.filename.lower()
-        
-        # 1. Parse Image
-        if filename.endswith('.dcm'):
+        if filename.lower().endswith(".dcm"):
             image_rgb, metadata = process_dicom(file_bytes)
         else:
             image_rgb, metadata = process_image(file_bytes)
-            
+        if image_rgb.ndim != 3 or image_rgb.shape[2] != 3:
+            raise ValueError("Expected one image with three color channels.")
+    except (pydicom.errors.InvalidDicomError, ValueError, cv2.error, OSError, AttributeError, RuntimeError):
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "Could not decode the upload as a supported image."},
+        )
+
+    try:
         # 2. Get Model
         model, device = get_inference_model()
         
@@ -512,12 +518,14 @@ async def predict(file: UploadFile = File(...)):
             "image": base64_image,
             "metadata": metadata
         }
-    except Exception as e:
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"success": False, "error": exc.detail})
+    except Exception:
         import traceback
-        print(traceback.format_exc())
+        traceback.print_exc()
         return JSONResponse(
             status_code=500,
-            content={"success": False, "error": str(e)}
+            content={"success": False, "error": "Inference failed. Check the local server log."},
         )
 
 @app.get("/api/samples")
@@ -579,6 +587,8 @@ def get_sample_data(patient_id: str):
             "ground_truths": ground_truths,
             "predictions": predictions
         }
+    except HTTPException:
+        raise
     except Exception as e:
         import traceback
         print(traceback.format_exc())
